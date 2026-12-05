@@ -185,6 +185,24 @@ int sc0710_dma_chain_alloc(struct sc0710_dma_channel *ch, int nr, int total_tran
 	chain->total_transfer_size = total_transfer_size;
 	chain->numAllocations = 0;
 
+	/* Prefer a single contiguous DMA descriptor per frame (via CMA when
+	 * total_transfer_size > 4 MiB) so 1440p/4K60 cannot split across
+	 * multiple descriptors or suffer vertical wrap-around on a short
+	 * transfer. Falls back to 4 MiB segments if unavailable. */
+	if (!(zero_copy && zc_split && ch->mediatype == CHTYPE_VIDEO) &&
+	    total_transfer_size > segsize) {
+		void *single_cpu = dma_alloc_coherent(&dev->pci->dev,
+			total_transfer_size, &dca->buf_dma, GFP_KERNEL | __GFP_NOWARN);
+		if (single_cpu) {
+			dca->enabled = 1;
+			dca->buf_size = total_transfer_size;
+			dca->buf_cpu = single_cpu;
+			memset(dca->buf_cpu, 0, dca->buf_size);
+			chain->numAllocations = 1;
+			return 0;
+		}
+	}
+
 	/* First thing we should do is determine all of the allocations
 	 * for the total transfer_size, build the segment sizes and alloc
 	 * in the PCI DMA space.
