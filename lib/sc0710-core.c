@@ -1020,7 +1020,8 @@ static int sc0710_initdev(struct pci_dev *pci_dev,
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(4,0,0)
 	if (!pci_dma_supported(pci_dev, 0xffffffff)) {
 #else
-	if (dma_set_mask(&pci_dev->dev, 0xffffffff)) {
+	if (dma_set_mask_and_coherent(&pci_dev->dev, DMA_BIT_MASK(64)) &&
+	    dma_set_mask_and_coherent(&pci_dev->dev, DMA_BIT_MASK(32))) {
 #endif
 		printk("%s/0: Oops: no 32bit PCI DMA ???\n", dev->name);
 		err = -EIO;
