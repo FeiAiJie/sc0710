@@ -1749,7 +1749,6 @@ int sc0710_dma_channel_service(struct sc0710_dma_channel *ch)
 	u32 cached_width, cached_height;
 	u32 cached_interlaced;
 	u32 wbm[2];
-	u32 v;
 	bool sentinel;
 	bool stale_completion;
 	bool truncated_video;
@@ -1786,19 +1785,9 @@ int sc0710_dma_channel_service(struct sc0710_dma_channel *ch)
 	cached_height = cached_fmt ? cached_fmt->height : 0;
 	cached_interlaced = cached_fmt ? cached_fmt->interlaced : 0;
 
-	/* Read how many descriptors have complete, if this hasn't changed
-	 * single we last checked, end early, nothing for us to do.
-	 */
-	v = sc_read(ch->dev, 1, ch->reg_dma_completed_descriptor_count);
-	if (v == ch->dma_completed_descriptor_count_last) {
-		/* No new buffers since our last service call. */
-		mutex_unlock(&ch->lock);
-		return 0;
-	}
-
-	dprintk(3, "ch#%d    was %d now %d\n", ch->nr, ch->dma_completed_descriptor_count_last, v);
-	ch->dma_completed_descriptor_count_last = v;
-	ch->dma_last_completion_jiffies = jiffies;
+	/* Check coherent host-RAM writebacks directly instead of reading BAR1
+	 * reg_dma_completed_descriptor_count on every tick, avoiding BAR1 MMIO
+	 * contention with BAR0 I2C polling during streaming. */
 
 	zc_client = sc0710_dma_zc_client(ch, cached_framesize,
 		cached_width, cached_height, cached_interlaced);
@@ -1962,6 +1951,11 @@ int sc0710_dma_channel_service(struct sc0710_dma_channel *ch)
 				sc_write(ch->dev, 1, ch->reg_sg_credits,
 					chain->numAllocations);
 		}
+	}
+
+	if (consumed > 0) {
+		ch->dma_completed_descriptor_count_last += consumed;
+		ch->dma_last_completion_jiffies = jiffies;
 	}
 
 	mutex_unlock(&ch->lock);
