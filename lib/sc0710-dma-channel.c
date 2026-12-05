@@ -1752,6 +1752,7 @@ int sc0710_dma_channel_service(struct sc0710_dma_channel *ch)
 	u32 v;
 	bool sentinel;
 	bool stale_completion;
+	bool truncated_video;
 	int consumed = 0;
 	u32 svc_start, k;
 	int i;
@@ -1873,6 +1874,10 @@ int sc0710_dma_channel_service(struct sc0710_dma_channel *ch)
 
 			consumed++;
 			ch->svc_next_chain = (i + 1) % ch->numDescriptorChains;
+			truncated_video = (ch->mediatype == CHTYPE_VIDEO &&
+				chain->numAllocations == 1 &&
+				(wbm[0] & 0xffff0001u) == 0x52b40001u &&
+				wbm[1] < chain->total_transfer_size);
 
 			/* Before anything clears the writebacks: check this
 			 * lap for a descriptor that transferred short. */
@@ -1901,6 +1906,10 @@ int sc0710_dma_channel_service(struct sc0710_dma_channel *ch)
 			 * so there is no frame to deliver - housekeeping still runs
 			 * below so the ring keeps turning until the resync. */
 			if (ch->mediatype == CHTYPE_VIDEO && !stale_completion) {
+				if (truncated_video) {
+					if (chain->target_buf)
+						sc0710_dma_chain_untarget(chain);
+				} else
 				if (chain->target_buf) {
 					/* Tonemap may flip mid-session; never deliver
 					 * an un-tonemapped zero-copy frame. */
