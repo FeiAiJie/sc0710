@@ -413,9 +413,20 @@ static irqreturn_t sc0710_irq(int irq, void *dev_id)
 	if (!dev->irq_requested)
 		return IRQ_NONE;
 
-	dev->irq_count++;
-	dev->irq_status_seen |= sc_read(dev, 1, 0x1044);
-	dev->irq_status_seen |= sc_read(dev, 1, 0x1144);
+	{
+		u32 s0 = sc_read(dev, 1, 0x1044);
+		if (s0 == 0xffffffffu) {
+			dev->irq_service_active = false;
+			dev->irq_dead = true;
+			thread_hdmi_active = 0;
+			thread_dma_active = 0;
+			printk_ratelimited(KERN_ERR "%s: PCIe BAR1 returned 0xffffffff in IRQ; halting threads\n",
+				dev->name);
+			return IRQ_HANDLED;
+		}
+		dev->irq_count++;
+		dev->irq_status_seen |= s0 | sc_read(dev, 1, 0x1144);
+	}
 
 	if (dev->irq_service_active) {
 		atomic_set(&dev->dma_irq_pending, 1);
@@ -933,6 +944,15 @@ static int sc0710_thread_hdmi_function(void *data)
 		 */
 		if (!mutex_trylock(&dev->kthread_hdmi_lock)) {
 			continue; /* Skip this iteration if busy */
+		}
+
+		if (sc_read(dev, 0, BAR0_00D0) == 0xffffffffu) {
+			thread_hdmi_active = 0;
+			thread_dma_active = 0;
+			printk(KERN_ERR "%s: PCIe BAR0 returned 0xffffffff (MMIO fault); pausing HDMI/DMA threads\n",
+				dev->name);
+			mutex_unlock(&dev->kthread_hdmi_lock);
+			continue;
 		}
 
 		sc0710_i2c_read_hdmi_status(dev);
